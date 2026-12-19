@@ -367,4 +367,35 @@ T['can run failed hooks.on_before_edit_file while applying sync all'] = function
   helpers.childWaitForFinishedStatus(child)
   helpers.childExpectScreenshot(child)
 end
+
+T['sync keeps a whole-line edit but skips a removed result'] = function()
+  helpers.writeTestFiles({
+    { filename = 'source.txt', content = 'match one\nmatch two\nmatch three' },
+  })
+  helpers.childRunGrugFar(child, { prefills = { search = 'match' } })
+  helpers.childWaitForFinishedStatus(child)
+
+  child.type_keys('<esc>', '/^match two<cr>', 'cc', 'rewritten', '<esc>')
+  child.type_keys('jdd', keymaps.syncLocations.n)
+  helpers.childWaitForUIVirtualText(child, 'sync completed!')
+  helpers.childWaitForFinishedStatus(child)
+  MiniTest.expect.equality(
+    child.fn.readfile('source.txt'),
+    { 'match one', 'rewritten', 'match three' }
+  )
+end
+
+T['can sync a whole-line change on the last result'] = function()
+  helpers.writeTestFiles({
+    { filename = 'source.txt', content = 'match one\nmatch two' },
+  })
+  helpers.childRunGrugFar(child, { prefills = { search = 'match' } })
+  helpers.childWaitForFinishedStatus(child)
+
+  child.type_keys('<esc>', '/^match two<cr>', 'cc', 'short', '<esc>', keymaps.syncLine.n)
+  helpers.childWaitForUIVirtualText(child, 'sync completed!')
+  helpers.childWaitForFinishedStatus(child)
+  MiniTest.expect.equality(child.fn.readfile('source.txt'), { 'match one', 'short' })
+end
+
 return T

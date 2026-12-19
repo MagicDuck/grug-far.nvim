@@ -37,10 +37,13 @@ local function addMark(buf, context, namespace, startLine, mark)
     sign_text = mark.sign.text or opts.getIcon(mark.sign.icon, context)
   end
 
+  -- A point mark survives changing all the text with cc but still becomes
+  -- invalid when dd removes the result line. Keep ranges for other marks.
+  local sourceLine = mark.type == ResultMarkType.SourceLocation and mark.location.lnum
   local line = startLine + mark.start_line
   return vim.api.nvim_buf_set_extmark(buf, namespace, line, mark.start_col, {
-    end_col = mark.end_col,
-    end_row = line,
+    end_col = not sourceLine and mark.end_col or nil,
+    end_row = not sourceLine and line or nil,
     invalidate = true,
     right_gravity = true,
     sign_text = sign_text,
