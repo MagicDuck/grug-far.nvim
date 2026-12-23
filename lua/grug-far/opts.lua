@@ -272,7 +272,9 @@ grug_far.defaultOptions = {
   -- You can get status info with require('grug-far').get_instance(...):get_status_info()
   onStatusChange = function(buf)
     local win = vim.fn.bufwinid(buf)
-    vim.fn.win_execute(win, 'redrawstatus')
+    if win >= 0 then
+      vim.api.nvim__redraw({ win = win, statusline = true })
+    end
   end,
 
   -- time in milliseconds to throttle execution of onStatusChange by
