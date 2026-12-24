@@ -235,8 +235,9 @@ end
 ---@param child NeovimChild
 function M.childWaitForFinishedStatus(child)
   M.childWaitForCondition(child, function()
-    return M.childBufUIVirtualTextContains(child, 'STATUS_SUCCESS')
-      or M.childBufUIVirtualTextContains(child, 'STATUS_ERROR')
+    local screenshotText = tostring(child.get_screenshot())
+    return string.find(screenshotText, 'STATUS_SUCCESS', 1, true) ~= nil
+      or string.find(screenshotText, 'STATUS_ERROR', 1, true) ~= nil
   end)
 end
 
@@ -244,7 +245,8 @@ end
 ---@param child NeovimChild
 function M.childWaitForReadyStatus(child)
   M.childWaitForCondition(child, function()
-    return M.childBufUIVirtualTextContains(child, 'STATUS_READY')
+    local screenshotText = tostring(child.get_screenshot())
+    return string.find(screenshotText, 'STATUS_READY', 1, true) ~= nil
   end)
 end
 
