@@ -53,4 +53,4 @@ jobs:
           configpath: .luarc.json
           path: lua
           level: Warning
-          nvim-version: v0.13.0
+          nvim-version: v0.12.4
