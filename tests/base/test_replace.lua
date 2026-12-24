@@ -421,6 +421,7 @@ T['can run hooks.on_after_replace_all on replace'] = function()
   helpers.childWaitForFinishedStatus(child)
 
   child.type_keys('<esc>' .. keymaps.replace.n)
+  helpers.childWaitForFinishedStatus(child)
   helpers.childWaitForScreenshotText(child, 'curly from ON_AFER_REPLACE_ALL')
   helpers.childExpectScreenshot(child)
 end
