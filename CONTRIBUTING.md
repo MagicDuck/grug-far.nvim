@@ -49,8 +49,8 @@ $ make test dir=base file=test_search.lua update_screenshots=true
 
 ## Github actions
 
-An Action will run all the tests and lints on Pull Request to main. Tests will be run using 
-a [stable][neovim-test-versions] version of Neovim.
+The [test workflow][neovim-test-versions] runs on pull requests to main. Check its
+Neovim version matrix to match the version used in CI.
 
 [stylua]: https://github.com/JohnnyMorganz/StyLua
 [selene]: https://kampfkarren.github.io/selene/cli/installation.html
@@ -62,5 +62,5 @@ a [stable][neovim-test-versions] version of Neovim.
 [matcher_combinators]: https://github.com/m00qek/matcher_combinators.lua
 [integration-badge]: https://github.com/m00qek/plugin-template.nvim/actions/workflows/integration.yml/badge.svg
 [integration-runs]: https://github.com/m00qek/plugin-template.nvim/actions/workflows/integration.yml
-[neovim-test-versions]: .github/workflows/integration.yml#L17
+[neovim-test-versions]: .github/workflows/tests.yml
 [mini.test]: https://github.com/echasnovski/mini.nvim/blob/main/readmes/mini-test.md
