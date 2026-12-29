@@ -1,5 +1,6 @@
 local utils = require('grug-far.utils')
 local getAstgrepVersion = require('grug-far.engine.astgrep.getAstgrepVersion')
+local casePreservation = require('grug-far.casePreservation')
 
 local rewriteFlags = {
   '--rewrite',
@@ -45,7 +46,7 @@ local function getArgs(inputs, options, extraArgs, blacklistedFlags, forceReplac
     for flag in string.gmatch(inputs.flags, '%S+') do
       local skipCheck = forceReplace and utils.isBlacklistedFlag(flag, rewriteFlags)
 
-      if not skipCheck then
+      if not casePreservation.isFlag(flag) and not skipCheck then
         if utils.isBlacklistedFlag(flag, blacklistedFlags) then
           table.insert(blacklisted, flag)
         else

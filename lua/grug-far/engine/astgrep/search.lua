@@ -5,6 +5,7 @@ local utils = require('grug-far.utils')
 local blacklistedSearchFlags = require('grug-far.engine.astgrep.blacklistedSearchFlags')
 local getAstgrepVersion = require('grug-far.engine.astgrep.getAstgrepVersion')
 local argUtils = require('grug-far.engine.astgrep.argUtils')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
@@ -68,10 +69,19 @@ end
 ---@param _bufrange? grug.far.VisualSelectionInfo
 ---@param options grug.far.Options
 ---@param eval_fn? fun(...): string
+---@param transform_fn? fun(match: string, replacement: string): string
 ---@param on_fetch_chunk fun(data: grug.far.ParsedResultsData)
 ---@param on_finish fun(status: grug.far.Status, errorMessage: string?, customActionMessage: string?)
 ---@return fun()? abort, string[]? effectiveArgs
-local function run_astgrep_search(args, _bufrange, options, eval_fn, on_fetch_chunk, on_finish)
+local function run_astgrep_search(
+  args,
+  _bufrange,
+  options,
+  eval_fn,
+  transform_fn,
+  on_fetch_chunk,
+  on_finish
+)
   local isTextOutput = isSearchWithTextOutput(args)
   local bufrange = _bufrange and vim.deepcopy(_bufrange) or nil
 
@@ -106,7 +116,7 @@ local function run_astgrep_search(args, _bufrange, options, eval_fn, on_fetch_ch
         return
       end
 
-      local err = parseResults.json_decode_matches(matches, data, eval_fn)
+      local err = parseResults.json_decode_matches(matches, data, eval_fn, transform_fn)
       if err == '__json_decode_error__' then
         partial_json_output = data
         return
@@ -226,9 +236,13 @@ function M.search(params, isRulesBasedSearch)
     end
     args = argUtils.stripReplaceArgs(args)
   end
+  local transform_fn = not isRuleMode
+      and casePreservation.isEnabled(inputs)
+      and casePreservation.transform
+    or nil
 
   local hadOutput = false
-  return run_astgrep_search(args, bufrange, params.options, eval_fn, function(data)
+  return run_astgrep_search(args, bufrange, params.options, eval_fn, transform_fn, function(data)
     if not hadOutput and #data.lines > 0 then
       hadOutput = true
     end

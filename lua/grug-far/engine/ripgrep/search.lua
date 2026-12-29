@@ -5,9 +5,29 @@ local getRgVersion = require('grug-far.engine.ripgrep.getRgVersion')
 local parseResults = require('grug-far.engine.ripgrep.parseResults')
 local getArgs = require('grug-far.engine.ripgrep.getArgs')
 local argUtils = require('grug-far.engine.ripgrep.argUtils')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
+
+--- applies preserve-case transform to all replacements in given ripgrep json data
+---@param json_data RipgrepJson[]
+---@param inputs grug.far.Inputs
+local function applyPreserveCase(json_data, inputs)
+  if not casePreservation.isEnabled(inputs) then
+    return
+  end
+  for _, json_result in ipairs(json_data) do
+    if json_result.type == 'match' then
+      for _, submatch in ipairs(json_result.data.submatches) do
+        if submatch.replacement then
+          submatch.replacement.text =
+            casePreservation.transform(submatch.match.text, submatch.replacement.text)
+        end
+      end
+    end
+  end
+end
 
 --- get search args
 ---@param inputs grug.far.Inputs
@@ -67,6 +87,7 @@ local function getResultsWithReplaceDiff(params)
   local bufrange = vim.deepcopy(params.bufrange)
   local showDiff = params.options.engines.ripgrep.showReplaceDiff
   if not needs_replacement then
+    applyPreserveCase(json_data, params.inputs)
     local results = parseResults.parseResults(json_data, true, showDiff, bufrange, true)
     params.on_finish('success', nil, results)
     return
@@ -125,6 +146,7 @@ local function getResultsWithReplaceDiff(params)
           end
         end
 
+        applyPreserveCase(json_data, params.inputs)
         local results = parseResults.parseResults(json_data, true, showDiff, bufrange, hadNoResults)
         if #results.lines > 0 then
           hadNoResults = false
@@ -380,6 +402,7 @@ local function run_search_with_replace_interpreter(replacementInterpreter, param
         end
       end
 
+      applyPreserveCase(json_list, params.inputs)
       for _, match in ipairs(json_list) do
         table.insert(matches, match)
       end

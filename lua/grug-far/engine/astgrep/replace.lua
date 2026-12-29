@@ -7,6 +7,7 @@ local parseResults = require('grug-far.engine.astgrep.parseResults')
 local ProcessingQueue = require('grug-far.engine.ProcessingQueue')
 local search = require('grug-far.engine.astgrep.search')
 local async_job = require('grug-far.async_job')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
@@ -14,9 +15,10 @@ local M = {}
 ---@param params grug.far.EngineReplaceParams
 ---@param args string[]
 ---@param eval_fn? fun(...): (string?, string?)
+---@param transform_fn? fun(match: string, replacement: string): string
 ---@param processingQueue grug.far.ProcessingQueue
 ---@return fun()? abort
-local function fetch_matches_for_replace(params, args, eval_fn, processingQueue)
+local function fetch_matches_for_replace(params, args, eval_fn, transform_fn, processingQueue)
   local on_finish = vim.schedule_wrap(params.on_finish)
   local abortSearch = nil
 
@@ -42,7 +44,7 @@ local function fetch_matches_for_replace(params, args, eval_fn, processingQueue)
         return
       end
 
-      local err = parseResults.json_decode_matches(matches, data, eval_fn)
+      local err = parseResults.json_decode_matches(matches, data, eval_fn, transform_fn)
       if err then
         chunk_error = err
         if abort then
@@ -97,9 +99,10 @@ end
 
 ---@param params grug.far.EngineReplaceParams
 ---@param args string[]
----@param eval_fn fun(...): (string?, string?)
+---@param eval_fn? fun(...): (string?, string?)
+---@param transform_fn? fun(match: string, replacement: string): string
 ---@return fun()? abort
-local function replace_with_eval(params, args, eval_fn)
+local function replace_with_json(params, args, eval_fn, transform_fn)
   local processingQueue = ProcessingQueue.new(function(file_matches, on_done)
     local file = file_matches[1].file
 
@@ -121,7 +124,7 @@ local function replace_with_eval(params, args, eval_fn)
     end)(on_done, { path = file })
   end)
 
-  return fetch_matches_for_replace(params, args, eval_fn, processingQueue)
+  return fetch_matches_for_replace(params, args, eval_fn, transform_fn, processingQueue)
 end
 
 --- replaces in bufrange
@@ -129,12 +132,14 @@ end
 --- options: grug.far.Options,
 --- args: string[],
 --- replacement_eval_fn?: fun(...): (string?, string?),
+--- replacement_transform_fn?: fun(match: string, replacement: string): string,
 --- bufrange: grug.far.VisualSelectionInfo,
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
 --- }
 local function replaceInBufrange(params)
   local on_finish = params.on_finish
   local replacement_eval_fn = params.replacement_eval_fn
+  local replacement_transform_fn = params.replacement_transform_fn
   local bufrange = params.bufrange
 
   local chunk_error = nil
@@ -154,7 +159,12 @@ local function replaceInBufrange(params)
         return
       end
 
-      local err = parseResults.json_decode_matches(matches, data, replacement_eval_fn)
+      local err = parseResults.json_decode_matches(
+        matches,
+        data,
+        replacement_eval_fn,
+        replacement_transform_fn
+      )
       if err then
         chunk_error = err
         return
@@ -198,19 +208,35 @@ function M.replace(params, isRulesBasedSearch)
   local on_finish = params.on_finish
   local inputs = vim.deepcopy(params.inputs)
   local isRuleMode = inputs.rules ~= nil
+  local preserveCase = not isRuleMode and casePreservation.isEnabled(inputs)
 
-  local extraArgs = { '--update-all' }
+  local eval_fn
+  if not isRuleMode and params.replacementInterpreter then
+    local interpreterError
+    eval_fn, interpreterError =
+      params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
+    if not eval_fn then
+      params.on_finish('error', interpreterError)
+      return
+    end
+  end
+  local transform_fn = preserveCase and casePreservation.transform or nil
+  local useJsonReplace = eval_fn ~= nil or preserveCase
+
   local bufrange, bufrange_err = utils.getBufrange(inputs.paths)
   if bufrange_err then
     params.on_finish('error', bufrange_err)
     return
   end
+  local extraArgs
   if bufrange then
     inputs.paths = ''
-    extraArgs = { '--update-all', '--stdin' }
+    extraArgs = useJsonReplace and { '--stdin' } or { '--update-all', '--stdin' }
     if not isRulesBasedSearch then
       table.insert(extraArgs, '--lang=' .. search.get_language(bufrange.file_name))
     end
+  else
+    extraArgs = useJsonReplace and {} or { '--update-all' }
   end
 
   local args, blacklistedArgs =
@@ -234,15 +260,7 @@ function M.replace(params, isRulesBasedSearch)
     end
   end
 
-  local eval_fn
-  if params.replacementInterpreter then
-    local interpreterError
-    eval_fn, interpreterError =
-      params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
-    if not eval_fn then
-      params.on_finish('error', interpreterError)
-      return
-    end
+  if eval_fn then
     args = argUtils.stripReplaceArgs(args)
   end
 
@@ -270,11 +288,12 @@ function M.replace(params, isRulesBasedSearch)
         options = params.options,
         bufrange = bufrange,
         replacement_eval_fn = eval_fn,
+        replacement_transform_fn = transform_fn,
         on_finish = finish,
       })
     end)(on_finish)
-  elseif eval_fn then
-    return replace_with_eval(params, args, eval_fn)
+  elseif useJsonReplace then
+    return replace_with_json(params, args, eval_fn, transform_fn)
   else
     return async_job.chain(function(finish)
       if not hooks.on_before_edit_file then
@@ -293,7 +312,7 @@ function M.replace(params, isRulesBasedSearch)
       _params.on_finish = function(status, errorMessage)
         finish(status, errorMessage, files)
       end
-      return fetch_matches_for_replace(_params, args, nil, processingQueue)
+      return fetch_matches_for_replace(_params, args, nil, nil, processingQueue)
     end, function(finish, files)
       if not hooks.on_before_edit_file then
         finish('success')

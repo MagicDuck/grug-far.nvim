@@ -21,6 +21,7 @@ Grug find! Grug replace! Grug happy!
 - Search/Replace within buffer range denoted by visual selection
 - "Preview" result source while "scrolling" through results 
 - Replace using lua interpreted replacement for each match
+- Preserve case of matched text in replacements using the `--preserve-case` flag
 
 #### Searching:
 <img width="1261" alt="image" src="https://github.com/user-attachments/assets/4d0dae67-1d2e-438a-b295-b4ae8081fa03" />
@@ -157,6 +158,24 @@ In the case of the `astgrep` engine, you will also have access to the meta varia
 `vars` table. e.g. `$A` is referred to by `vars.A`, `$$$ARGS` is referred to by `vars.ARGS`.
 
 It is a similar situation for the `vimscript` interpreter. 
+
+### Preserving case in replacements
+
+You can add the `--preserve-case` pseudo-flag to the `Flags` input to adjust each replacement to the casing of the matched text.
+It is supported by the `ripgrep` and `astgrep` engines and is ignored by `astgrep-rules`.
+The flag is handled by grug-far and is not passed to the underlying tool.
+
+| Match | Replacement (`hi everyone`) |
+| --- | --- |
+| `hello world` | `hi everyone` |
+| `HELLO WORLD` | `HI EVERYONE` |
+| `Hello world` | `Hi everyone` |
+| `Hello World` | `Hi Everyone` |
+| `hELLo wOrld` (mixed) | `hi everyone` (unchanged) |
+
+Unicode letters are supported using Neovim's case mapping, including combining marks. Mixed-case matches are left unchanged since the replacement can have a different length.
+The transformation is applied after engine replacement expansion (such as `$1` captures or ast-grep meta variables)
+and after replacement interpreter evaluation.
 
 ### Syncing results lines back to originating files
 

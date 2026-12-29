@@ -9,7 +9,8 @@ local async_job = require('grug-far.async_job')
 ---@class grug.far.replaceInFileParams
 ---@field inputs grug.far.Inputs
 ---@field options grug.far.Options
----@field replacement_eval_fn fun(...): (string?, string?)
+---@field replacement_eval_fn? fun(...): (string?, string?)
+---@field replacement_transform_fn? fun(match: string, replacement: string): string
 ---@field file string
 ---@field on_finish fun(status: grug.far.Status, errorMessage: string?)
 
@@ -71,18 +72,21 @@ local function replaceInFile(params)
   return abort
 end
 
---- performs replacement in given file with eval
+--- performs replacement in given file with json output
 ---@param params grug.far.replaceInFileParams
 ---@return fun()? abort
-local function replaceInFileWithEval(params)
+local function replaceInFileWithJson(params)
   local file = params.file
   local on_finish = params.on_finish
   local replacement_eval_fn = params.replacement_eval_fn
+  local replacement_transform_fn = params.replacement_transform_fn
 
   local inputs = vim.deepcopy(params.inputs)
   inputs.paths = ''
-  local args = getArgs(inputs, params.options, { '--json' })
-  args = argUtils.stripReplaceArgs(args)
+  local args = getArgs(inputs, params.options, { '--json' }, nil, true)
+  if replacement_eval_fn then
+    args = argUtils.stripReplaceArgs(args)
+  end
   if args then
     table.insert(args, file)
   end
@@ -102,13 +106,21 @@ local function replaceInFileWithEval(params)
       for _, entry in ipairs(json_list) do
         if entry.type == 'match' then
           for _, submatch in ipairs(entry.data.submatches) do
-            local replacementText, err = replacement_eval_fn(submatch.match.text)
-            if err then
-              chunk_error = err
-              if abort then
-                abort()
+            local replacementText, err
+            if replacement_eval_fn then
+              replacementText, err = replacement_eval_fn(submatch.match.text)
+              if err then
+                chunk_error = err
+                if abort then
+                  abort()
+                end
+                return
               end
-              return
+            else
+              replacementText = submatch.replacement and submatch.replacement.text or ''
+            end
+            if replacement_transform_fn then
+              replacementText = replacement_transform_fn(submatch.match.text, replacementText)
             end
             submatch.replacement = { text = replacementText }
           end
@@ -153,13 +165,16 @@ end
 ---@param params {
 --- inputs: grug.far.Inputs,
 --- options: grug.far.Options,
---- replacement_eval_fn: fun(...): (string?, string?),
+--- replacement_eval_fn?: fun(...): (string?, string?),
+--- replacement_transform_fn?: fun(match: string, replacement: string): string,
 --- files: string[],
 --- report_progress: fun(count: integer),
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
 --- }
 local function replaceInMatchedFiles(params)
-  local replace_in_file = params.replacement_eval_fn and replaceInFileWithEval or replaceInFile
+  local replace_in_file = (params.replacement_eval_fn or params.replacement_transform_fn)
+      and replaceInFileWithJson
+    or replaceInFile
 
   return async_job.parallel_process({
     items = params.files,
@@ -171,6 +186,7 @@ local function replaceInMatchedFiles(params)
         inputs = params.inputs,
         options = params.options,
         replacement_eval_fn = params.replacement_eval_fn,
+        replacement_transform_fn = params.replacement_transform_fn,
         on_finish = function(status, errorMessage)
           if status == 'success' then
             params.report_progress(1)
