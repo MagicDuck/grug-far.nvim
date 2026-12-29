@@ -145,14 +145,19 @@ hELLo wOrld
   child.type_keys('<esc>' .. keymaps.syncLocations.n)
   helpers.childWaitForUIVirtualText(child, 'sync completed!')
 
-  expect.equality({
+  local expected = {
     'hi everyone',
     'Hi Everyone',
     'HI EVERYONE',
     'Hi everyone',
     'hi everyone',
     '',
-  }, vim.fn.readfile('./temp_test_dir/file1.txt'))
+  }
+  helpers.childWaitForCondition(child, function()
+    local ok, lines = pcall(vim.fn.readfile, './temp_test_dir/file1.txt')
+    return ok and vim.deep_equal(expected, lines), lines
+  end)
+  expect.equality(expected, vim.fn.readfile('./temp_test_dir/file1.txt'))
 end
 
 T['replace within buffer range preserves case'] = function()

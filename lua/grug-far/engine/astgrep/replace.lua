@@ -132,7 +132,7 @@ end
 --- options: grug.far.Options,
 --- args: string[],
 --- replacement_eval_fn?: fun(...): (string?, string?),
---- replacement_transform_fn?: fun(match: string, replacement: string): string,
+--- replacement_transform_fn?: fun(...): (string),
 --- bufrange: grug.far.VisualSelectionInfo,
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
 --- }

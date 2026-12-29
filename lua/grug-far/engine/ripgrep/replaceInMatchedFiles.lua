@@ -120,7 +120,7 @@ local function replaceInFileWithJson(params)
               replacementText = submatch.replacement and submatch.replacement.text or ''
             end
             if replacement_transform_fn then
-              replacementText = replacement_transform_fn(submatch.match.text, replacementText)
+              replacementText = replacement_transform_fn(submatch.match.text, replacementText or '')
             end
             submatch.replacement = { text = replacementText }
           end
@@ -166,7 +166,7 @@ end
 --- inputs: grug.far.Inputs,
 --- options: grug.far.Options,
 --- replacement_eval_fn?: fun(...): (string?, string?),
---- replacement_transform_fn?: fun(match: string, replacement: string): string,
+--- replacement_transform_fn?: fun(...): (string),
 --- files: string[],
 --- report_progress: fun(count: integer),
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
