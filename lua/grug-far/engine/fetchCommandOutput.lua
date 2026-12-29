@@ -39,15 +39,13 @@ local function fetchCommandOutput(params)
   local hadStdout = false
 
   local handle
-
-  handle = uv.spawn(params.cmd_path, {
-    stdio = { stdin, stdout, stderr },
-    cwd = vim.fn.getcwd(),
-    args = args,
-  }, function(
-    code -- ,signal
-  )
-    if finished then
+  local exit_code
+  -- note: process can exit before we have read all its output, so we need to wait for:
+  -- process exit, end of stderr and end of stdout (when we read it)
+  local num_pending = stdout and 3 or 2
+  local function on_part_done()
+    num_pending = num_pending - 1
+    if finished or num_pending > 0 then
       return
     end
 
@@ -58,13 +56,24 @@ local function fetchCommandOutput(params)
 
     vim.schedule(function()
       finished = true
-      local isSuccess = params.isSuccess and params.isSuccess(code, errorMessage)
+      local isSuccess = params.isSuccess and params.isSuccess(exit_code, errorMessage)
         -- note: when we had stdout, we report errors with a message as warnings (status = success) since
         -- for example ripgrep can generate errors only for a particular file (like permission denied)
         -- but everything else succeeded
-        or (code == 0 or (hadStdout and errorMessage and #errorMessage > 0))
+        or (exit_code == 0 or (hadStdout and errorMessage and #errorMessage > 0))
       on_finish(isSuccess and 'success' or 'error', errorMessage)
     end)
+  end
+
+  handle = uv.spawn(params.cmd_path, {
+    stdio = { stdin, stdout, stderr },
+    cwd = vim.fn.getcwd(),
+    args = args,
+  }, function(
+    code -- ,signal
+  )
+    exit_code = code
+    on_part_done()
   end)
 
   if handle == nil then
@@ -110,7 +119,7 @@ local function fetchCommandOutput(params)
 
         if err then
           errorMessage = errorMessage .. '\nerror reading from command stdout!'
-          return
+          return on_part_done()
         end
         if fixChunkLineTruncation then
           if data then
@@ -125,12 +134,16 @@ local function fetchCommandOutput(params)
             end
           else
             on_fetch_chunk(lastLine)
+            lastLine = ''
           end
         else
           if data then
             hadStdout = true
             on_fetch_chunk(data)
           end
+        end
+        if not data then
+          on_part_done()
         end
       end)
     )
@@ -148,11 +161,13 @@ local function fetchCommandOutput(params)
 
       if err then
         errorMessage = errorMessage .. '\nerror reading from command stderr!'
-        return
+        return on_part_done()
       end
 
       if data then
         errorMessage = errorMessage .. data
+      else
+        on_part_done()
       end
     end)
   )
