@@ -41,14 +41,13 @@ local function fetchReplacedFileContent(params)
   local finished = false
 
   local handle
-  handle = uv.spawn(params.options.engines.ripgrep.path, {
-    stdio = { nil, stdout, stderr },
-    cwd = vim.fn.getcwd(),
-    args = args,
-  }, function(
-    code -- ,signal
-  )
-    if finished then
+  local isSuccess = true
+  -- note: process can exit before we have read all its output, so we need to wait for:
+  -- process exit, end of stdout and end of stderr
+  local num_pending = 3
+  local function on_part_done()
+    num_pending = num_pending - 1
+    if finished or num_pending > 0 then
       return
     end
 
@@ -57,8 +56,18 @@ local function fetchReplacedFileContent(params)
     utils.closeHandle(handle)
 
     finished = true
-    local isSuccess = code == 0
     on_finish(isSuccess and 'success' or 'error', errorMessage, content)
+  end
+
+  handle = uv.spawn(params.options.engines.ripgrep.path, {
+    stdio = { nil, stdout, stderr },
+    cwd = vim.fn.getcwd(),
+    args = args,
+  }, function(
+    code -- ,signal
+  )
+    isSuccess = isSuccess and code == 0
+    on_part_done()
   end)
 
   ---@cast stdout -uv.uv_pipe_t
@@ -70,7 +79,8 @@ local function fetchReplacedFileContent(params)
     end
     if err then
       errorMessage = errorMessage .. '\nerror reading from rg stdout!'
-      return
+      isSuccess = false
+      return on_part_done()
     end
 
     if data then
@@ -79,6 +89,8 @@ local function fetchReplacedFileContent(params)
       else
         content = data
       end
+    else
+      on_part_done()
     end
   end)
 
@@ -91,11 +103,14 @@ local function fetchReplacedFileContent(params)
     end
     if err then
       errorMessage = errorMessage .. '\nerror reading from rg stderr!'
-      return
+      isSuccess = false
+      return on_part_done()
     end
 
     if data then
       errorMessage = errorMessage .. data
+    else
+      on_part_done()
     end
   end)
 
