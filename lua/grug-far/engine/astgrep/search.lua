@@ -5,6 +5,7 @@ local utils = require('grug-far.utils')
 local blacklistedSearchFlags = require('grug-far.engine.astgrep.blacklistedSearchFlags')
 local getAstgrepVersion = require('grug-far.engine.astgrep.getAstgrepVersion')
 local argUtils = require('grug-far.engine.astgrep.argUtils')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
@@ -215,17 +216,19 @@ function M.search(params, isRulesBasedSearch)
     return
   end
 
-  local eval_fn
+  local preserveCase = not isRuleMode and casePreservation.isEnabled(inputs)
+  local interpreter_eval_fn
   if not isRuleMode and params.replacementInterpreter then
     local interpreterError
-    eval_fn, interpreterError =
+    interpreter_eval_fn, interpreterError =
       params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
-    if not eval_fn then
+    if not interpreter_eval_fn then
       on_finish('error', interpreterError)
       return
     end
     args = argUtils.stripReplaceArgs(args)
   end
+  local eval_fn = casePreservation.wrap_eval_fn(interpreter_eval_fn, preserveCase, 2)
 
   local hadOutput = false
   return run_astgrep_search(args, bufrange, params.options, eval_fn, function(data)

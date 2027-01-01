@@ -1,5 +1,6 @@
 local utils = require('grug-far.utils')
 local getRgVersion = require('grug-far.engine.ripgrep.getRgVersion')
+local casePreservation = require('grug-far.casePreservation')
 
 --- get args for ripgrep or nil if params invalid / insufficient
 ---@param inputs grug.far.Inputs
@@ -34,10 +35,12 @@ local function getArgs(inputs, options, extraArgs, blacklistedFlags, forceReplac
 
   if #inputs.flags > 0 then
     for flag in string.gmatch(inputs.flags, '%S+') do
-      if utils.isBlacklistedFlag(flag, blacklistedFlags) then
-        table.insert(blacklisted, flag)
-      else
-        table.insert(args, flag)
+      if not casePreservation.isFlag(flag) then
+        if utils.isBlacklistedFlag(flag, blacklistedFlags) then
+          table.insert(blacklisted, flag)
+        else
+          table.insert(args, flag)
+        end
       end
     end
   end

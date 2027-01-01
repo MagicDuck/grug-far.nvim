@@ -305,6 +305,7 @@ function M.json_decode_matches(matches, data, eval_fn)
       if not success then
         return '__json_decode_error__'
       end
+      local replacementText = match.replacement
       if eval_fn then
         local vars = {}
         if match.metaVariables then
@@ -320,7 +321,8 @@ function M.json_decode_matches(matches, data, eval_fn)
               :totable()
           end
         end
-        local replacementText, err = eval_fn(match.text, vars)
+        local err
+        replacementText, err = eval_fn(match.text, vars, replacementText)
         if err then
           firstEvalErr = firstEvalErr or err
           replacementText = ''

@@ -6,6 +6,7 @@ local argUtils = require('grug-far.engine.ripgrep.argUtils')
 local parseResults = require('grug-far.engine.ripgrep.parseResults')
 local utils = require('grug-far.utils')
 local async_job = require('grug-far.async_job')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
@@ -34,6 +35,7 @@ end
 --- inputs: grug.far.Inputs,
 --- options: grug.far.Options,
 --- replacement_eval_fn?: fun(...): (string?, string?),
+--- strip_replace_args?: boolean,
 --- bufrange: grug.far.VisualSelectionInfo,
 --- report_progress: fun(count: integer),
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
@@ -47,8 +49,10 @@ local function replaceInBufrange(params)
   inputs.paths = ''
   local args
   if replacement_eval_fn then
-    args = getArgs(inputs, params.options, { '--json' })
-    args = argUtils.stripReplaceArgs(args)
+    args = getArgs(inputs, params.options, { '--json' }, nil, true)
+    if params.strip_replace_args then
+      args = argUtils.stripReplaceArgs(args)
+    end
   else
     args = getArgs(inputs, params.options, {
       '--passthrough',
@@ -80,7 +84,8 @@ local function replaceInBufrange(params)
         for _, entry in ipairs(json_list) do
           if entry.type == 'match' then
             for _, submatch in ipairs(entry.data.submatches) do
-              local replacementText, err = replacement_eval_fn(submatch.match.text)
+              local raw_replacement = submatch.replacement and submatch.replacement.text or ''
+              local replacementText, err = replacement_eval_fn(submatch.match.text, raw_replacement)
               if err then
                 chunk_error = err
                 if abort then
@@ -149,16 +154,19 @@ M.replace = function(params)
     end
   end
 
-  local replacement_eval_fn
+  local interpreter_eval_fn
   if params.replacementInterpreter then
     local interpreterError
-    replacement_eval_fn, interpreterError =
+    interpreter_eval_fn, interpreterError =
       params.replacementInterpreter.get_eval_fn(params.inputs.replacement, { 'match' })
-    if not replacement_eval_fn then
+    if not interpreter_eval_fn then
       params.on_finish('error', interpreterError)
       return
     end
   end
+  local replacement_eval_fn =
+    casePreservation.wrap_eval_fn(interpreter_eval_fn, casePreservation.isEnabled(params.inputs), 1)
+  local strip_replace_args = interpreter_eval_fn ~= nil
 
   local bufrange, bufrange_err = utils.getBufrange(params.inputs.paths)
   if bufrange_err then
@@ -185,6 +193,7 @@ M.replace = function(params)
         options = params.options,
         bufrange = bufrange,
         replacement_eval_fn = replacement_eval_fn,
+        strip_replace_args = strip_replace_args,
         report_progress = function(count)
           report_progress({ type = 'update_count', count = count })
         end,
@@ -228,6 +237,7 @@ M.replace = function(params)
         inputs = params.inputs,
         options = params.options,
         replacement_eval_fn = replacement_eval_fn,
+        strip_replace_args = strip_replace_args,
         report_progress = function(count)
           report_progress({ type = 'update_count', count = count })
         end,

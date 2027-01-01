@@ -7,6 +7,7 @@ local parseResults = require('grug-far.engine.astgrep.parseResults')
 local ProcessingQueue = require('grug-far.engine.ProcessingQueue')
 local search = require('grug-far.engine.astgrep.search')
 local async_job = require('grug-far.async_job')
+local casePreservation = require('grug-far.casePreservation')
 local uv = vim.uv
 
 local M = {}
@@ -97,9 +98,9 @@ end
 
 ---@param params grug.far.EngineReplaceParams
 ---@param args string[]
----@param eval_fn fun(...): (string?, string?)
+---@param eval_fn? fun(...): (string?, string?)
 ---@return fun()? abort
-local function replace_with_eval(params, args, eval_fn)
+local function replace_with_json(params, args, eval_fn)
   local processingQueue = ProcessingQueue.new(function(file_matches, on_done)
     local file = file_matches[1].file
 
@@ -198,19 +199,35 @@ function M.replace(params, isRulesBasedSearch)
   local on_finish = params.on_finish
   local inputs = vim.deepcopy(params.inputs)
   local isRuleMode = inputs.rules ~= nil
+  local preserveCase = not isRuleMode and casePreservation.isEnabled(inputs)
 
-  local extraArgs = { '--update-all' }
+  local interpreter_eval_fn
+  if not isRuleMode and params.replacementInterpreter then
+    local interpreterError
+    interpreter_eval_fn, interpreterError =
+      params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
+    if not interpreter_eval_fn then
+      params.on_finish('error', interpreterError)
+      return
+    end
+  end
+  local eval_fn = casePreservation.wrap_eval_fn(interpreter_eval_fn, preserveCase, 2)
+  local useJsonReplace = eval_fn ~= nil
+
   local bufrange, bufrange_err = utils.getBufrange(inputs.paths)
   if bufrange_err then
     params.on_finish('error', bufrange_err)
     return
   end
+  local extraArgs
   if bufrange then
     inputs.paths = ''
-    extraArgs = { '--update-all', '--stdin' }
+    extraArgs = useJsonReplace and { '--stdin' } or { '--update-all', '--stdin' }
     if not isRulesBasedSearch then
       table.insert(extraArgs, '--lang=' .. search.get_language(bufrange.file_name))
     end
+  else
+    extraArgs = useJsonReplace and {} or { '--update-all' }
   end
 
   local args, blacklistedArgs =
@@ -234,15 +251,7 @@ function M.replace(params, isRulesBasedSearch)
     end
   end
 
-  local eval_fn
-  if params.replacementInterpreter then
-    local interpreterError
-    eval_fn, interpreterError =
-      params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
-    if not eval_fn then
-      params.on_finish('error', interpreterError)
-      return
-    end
+  if interpreter_eval_fn then
     args = argUtils.stripReplaceArgs(args)
   end
 
@@ -273,8 +282,8 @@ function M.replace(params, isRulesBasedSearch)
         on_finish = finish,
       })
     end)(on_finish)
-  elseif eval_fn then
-    return replace_with_eval(params, args, eval_fn)
+  elseif useJsonReplace then
+    return replace_with_json(params, args, eval_fn)
   else
     return async_job.chain(function(finish)
       if not hooks.on_before_edit_file then
