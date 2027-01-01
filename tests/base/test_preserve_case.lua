@@ -119,6 +119,44 @@ GRUG WALKS
   }, vim.fn.readfile('./temp_test_dir/file1.txt'))
 end
 
+T['search and replace work with vimscript interpreter and preserve case'] = function()
+  helpers.writeTestFiles({
+    {
+      filename = 'file1.txt',
+      content = [[
+grug walks
+Grug walks
+GRUG WALKS
+]],
+    },
+  })
+
+  helpers.childRunGrugFar(child, {
+    prefills = {
+      search = 'grug walks',
+      replacement = 'return "hi everyone"',
+      flags = '--ignore-case --preserve-case',
+    },
+    replacementInterpreter = 'vimscript',
+  })
+  helpers.childWaitForFinishedStatus(child)
+
+  local lines = child.lua_get('vim.api.nvim_buf_get_lines(0, 0, -1, false)')
+  local text = table.concat(lines, '\n')
+  expect.equality(true, text:find('Hi everyone', 1, true) ~= nil)
+  expect.equality(true, text:find('HI EVERYONE', 1, true) ~= nil)
+
+  child.type_keys('<esc>' .. keymaps.replace.n)
+  helpers.childWaitForUIVirtualText(child, 'replace completed!')
+
+  expect.equality({
+    'hi everyone',
+    'Hi everyone',
+    'HI EVERYONE',
+    '',
+  }, vim.fn.readfile('./temp_test_dir/file1.txt'))
+end
+
 T['sync preserves case'] = function()
   helpers.writeTestFiles({
     {

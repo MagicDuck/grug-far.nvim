@@ -10,20 +10,23 @@ local uv = vim.uv
 
 local M = {}
 
---- applies preserve-case transform to all replacements in given ripgrep json data
+--- applies eval function to all replacements in given ripgrep json data
 ---@param json_data RipgrepJson[]
----@param inputs grug.far.Inputs
-local function applyPreserveCase(json_data, inputs)
-  if not casePreservation.isEnabled(inputs) then
+---@param eval_fn? fun(match: string, replacement: string): (string?, string?)
+---@return string? err
+local function applyReplacementEvalFn(json_data, eval_fn)
+  if not eval_fn then
     return
   end
   for _, json_result in ipairs(json_data) do
     if json_result.type == 'match' then
       for _, submatch in ipairs(json_result.data.submatches) do
-        if submatch.replacement then
-          submatch.replacement.text =
-            casePreservation.transform(submatch.match.text, submatch.replacement.text)
+        local raw_replacement = submatch.replacement and submatch.replacement.text or ''
+        local replacementText, err = eval_fn(submatch.match.text, raw_replacement)
+        if err then
+          return err
         end
+        submatch.replacement = { text = replacementText or '' }
       end
     end
   end
@@ -60,6 +63,7 @@ end
 --- json_data: RipgrepJson[],
 --- options: grug.far.Options,
 --- inputs: grug.far.Inputs,
+--- eval_fn?: fun(match: string, replacement: string): (string?, string?),
 --- bufrange: grug.far.VisualSelectionInfo,
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?, results: grug.far.ParsedResultsData?),
 --- }
@@ -87,7 +91,11 @@ local function getResultsWithReplaceDiff(params)
   local bufrange = vim.deepcopy(params.bufrange)
   local showDiff = params.options.engines.ripgrep.showReplaceDiff
   if not needs_replacement then
-    applyPreserveCase(json_data, params.inputs)
+    local err = applyReplacementEvalFn(json_data, params.eval_fn)
+    if err then
+      params.on_finish('error', err)
+      return
+    end
     local results = parseResults.parseResults(json_data, true, showDiff, bufrange, true)
     params.on_finish('success', nil, results)
     return
@@ -146,7 +154,11 @@ local function getResultsWithReplaceDiff(params)
           end
         end
 
-        applyPreserveCase(json_data, params.inputs)
+        local err = applyReplacementEvalFn(json_data, params.eval_fn)
+        if err then
+          params.on_finish('error', err)
+          return
+        end
         local results = parseResults.parseResults(json_data, true, showDiff, bufrange, hadNoResults)
         if #results.lines > 0 then
           hadNoResults = false
@@ -172,6 +184,7 @@ end
 ---@field args string[]?
 ---@field options grug.far.Options
 ---@field inputs grug.far.Inputs
+---@field eval_fn? fun(...): (string?, string?)
 ---@field bufrange? grug.far.VisualSelectionInfo
 ---@field on_fetch_chunk fun(data: grug.far.ParsedResultsData)
 ---@field on_finish fun(status: grug.far.Status, errorMessage: string?, customActionMessage: string?)
@@ -297,6 +310,7 @@ local function run_search_with_replace(params)
       json_data = before,
       inputs = params.inputs,
       options = params.options,
+      eval_fn = params.eval_fn,
       bufrange = params.bufrange,
       on_finish = function(status, errorMessage, results)
         if status == 'success' then
@@ -344,17 +358,10 @@ local function run_search_with_replace(params)
 end
 
 --- runs search with replacement interpreter
----@param replacementInterpreter grug.far.ReplacementInterpreter
+---@param eval_fn fun(...): (string?, string?)
 ---@param params grug.far.RipgrepEngineSearchParams
 ---@return fun()? abort, string[]? effectiveArgs
-local function run_search_with_replace_interpreter(replacementInterpreter, params)
-  local eval_fn, interpreterError =
-    replacementInterpreter.get_eval_fn(params.inputs.replacement, { 'match' })
-  if not eval_fn then
-    params.on_finish('error', interpreterError)
-    return
-  end
-
+local function run_search_with_replace_interpreter(eval_fn, params)
   local searchArgs = argUtils.stripReplaceArgs(params.args)
   local chunk_error = nil
   local abort, effectiveArgs
@@ -402,7 +409,6 @@ local function run_search_with_replace_interpreter(replacementInterpreter, param
         end
       end
 
-      applyPreserveCase(json_list, params.inputs)
       for _, match in ipairs(json_list) do
         table.insert(matches, match)
       end
@@ -481,22 +487,37 @@ function M.search(params)
   local isSearchWithReplace = M.isSearchWithReplacement(args)
   local stdin = bufrange and uv.new_pipe() or nil
 
+  local interpreter_eval_fn
+  if params.replacementInterpreter then
+    local interpreterError
+    interpreter_eval_fn, interpreterError =
+      params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match' })
+    if not interpreter_eval_fn then
+      params.on_finish('error', interpreterError)
+      return
+    end
+  end
+  local eval_fn =
+    casePreservation.wrap_eval_fn(interpreter_eval_fn, casePreservation.isEnabled(inputs), 1)
+
   local abort, effectiveArgs
   if params.replacementInterpreter then
-    abort, effectiveArgs = run_search_with_replace_interpreter(params.replacementInterpreter, {
-      stdin = stdin,
-      options = options,
-      inputs = inputs,
-      bufrange = bufrange,
-      args = args,
-      on_fetch_chunk = params.on_fetch_chunk,
-      on_finish = params.on_finish,
-    })
+    abort, effectiveArgs =
+      run_search_with_replace_interpreter(eval_fn --[[@as fun(...): (string?, string?) ]], {
+        stdin = stdin,
+        options = options,
+        inputs = inputs,
+        bufrange = bufrange,
+        args = args,
+        on_fetch_chunk = params.on_fetch_chunk,
+        on_finish = params.on_finish,
+      })
   elseif isSearchWithReplace then
     abort, effectiveArgs = run_search_with_replace({
       stdin = stdin,
       options = options,
       inputs = inputs,
+      eval_fn = eval_fn,
       bufrange = bufrange,
       args = args,
       on_fetch_chunk = params.on_fetch_chunk,

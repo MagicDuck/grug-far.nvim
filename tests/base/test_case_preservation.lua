@@ -84,6 +84,55 @@ describe('casePreservation.transform', function()
   end)
 end)
 
+describe('casePreservation.wrap_eval_fn', function()
+  local wrap = casePreservation.wrap_eval_fn
+
+  it('returns nil when there is no eval function and preserve case is disabled', function()
+    expect.equality(nil, wrap(nil, false, 1))
+  end)
+
+  it('composes an eval function with case preservation', function()
+    local eval_fn = function(match)
+      expect.equality('HELLO', match)
+      return 'hi there'
+    end
+    local wrapped = wrap(eval_fn, true, 1)
+    expect.equality('HI THERE', wrapped('HELLO', 'raw'))
+  end)
+
+  it('uses the trailing raw replacement when there is no eval function', function()
+    local wrapped1 = wrap(nil, true, 1)
+    expect.equality('HI THERE', wrapped1('HELLO', 'hi there'))
+    local wrapped2 = wrap(nil, true, 2)
+    expect.equality('HI THERE', wrapped2('HELLO', {}, 'hi there'))
+  end)
+
+  it('does not transform when preserve case is disabled', function()
+    local eval_fn = function(...)
+      expect.equality(2, select('#', ...))
+      expect.equality('match', select(1, ...))
+      expect.equality({ x = 'y' }, select(2, ...))
+      return 'raw'
+    end
+    local wrapped = wrap(eval_fn, false, 2)
+    expect.equality('raw', wrapped('match', { x = 'y' }, 'extra'))
+  end)
+
+  it('propagates errors without transforming', function()
+    local wrapped = wrap(function()
+      return nil, 'eval failed'
+    end, true, 1)
+    local replacement, err = wrapped('HELLO', 'raw')
+    expect.equality(nil, replacement)
+    expect.equality('eval failed', err)
+  end)
+
+  it('leaves a nil replacement as nil', function()
+    local wrapped = wrap(nil, true, 1)
+    expect.equality(nil, wrapped('HELLO', nil))
+  end)
+end)
+
 describe('casePreservation.isEnabled', function()
   local isEnabled = casePreservation.isEnabled
 

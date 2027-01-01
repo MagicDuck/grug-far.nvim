@@ -35,7 +35,7 @@ end
 --- inputs: grug.far.Inputs,
 --- options: grug.far.Options,
 --- replacement_eval_fn?: fun(...): (string?, string?),
---- replacement_transform_fn?: fun(...): (string),
+--- strip_replace_args?: boolean,
 --- bufrange: grug.far.VisualSelectionInfo,
 --- report_progress: fun(count: integer),
 --- on_finish: fun(status: grug.far.Status, errorMessage: string?),
@@ -43,16 +43,14 @@ end
 local function replaceInBufrange(params)
   local on_finish = params.on_finish
   local replacement_eval_fn = params.replacement_eval_fn
-  local replacement_transform_fn = params.replacement_transform_fn
   local bufrange = params.bufrange
-  local use_json_replace = replacement_eval_fn ~= nil or replacement_transform_fn ~= nil
 
   local inputs = vim.deepcopy(params.inputs)
   inputs.paths = ''
   local args
-  if use_json_replace then
+  if replacement_eval_fn then
     args = getArgs(inputs, params.options, { '--json' }, nil, true)
-    if replacement_eval_fn then
+    if params.strip_replace_args then
       args = argUtils.stripReplaceArgs(args)
     end
   else
@@ -81,27 +79,19 @@ local function replaceInBufrange(params)
         return
       end
 
-      if use_json_replace then
+      if replacement_eval_fn then
         local json_list = utils.str_to_json_list(data)
         for _, entry in ipairs(json_list) do
           if entry.type == 'match' then
             for _, submatch in ipairs(entry.data.submatches) do
-              local replacementText, err
-              if replacement_eval_fn then
-                replacementText, err = replacement_eval_fn(submatch.match.text)
-                if err then
-                  chunk_error = err
-                  if abort then
-                    abort()
-                  end
-                  return
+              local raw_replacement = submatch.replacement and submatch.replacement.text or ''
+              local replacementText, err = replacement_eval_fn(submatch.match.text, raw_replacement)
+              if err then
+                chunk_error = err
+                if abort then
+                  abort()
                 end
-              else
-                replacementText = submatch.replacement and submatch.replacement.text or ''
-              end
-              if replacement_transform_fn then
-                replacementText =
-                  replacement_transform_fn(submatch.match.text, replacementText or '')
+                return
               end
               submatch.replacement = { text = replacementText }
             end
@@ -122,7 +112,7 @@ local function replaceInBufrange(params)
       end
 
       if status == 'success' and (#json_data > 0 or #text_data > 0) then
-        local new_text = use_json_replace
+        local new_text = replacement_eval_fn
             and parseResults.getReplacedContents(input_text, json_data)
           or text_data:sub(1, -2) -- strip of extra \n introduced by rg
 
@@ -164,19 +154,19 @@ M.replace = function(params)
     end
   end
 
-  local replacement_eval_fn
+  local interpreter_eval_fn
   if params.replacementInterpreter then
     local interpreterError
-    replacement_eval_fn, interpreterError =
+    interpreter_eval_fn, interpreterError =
       params.replacementInterpreter.get_eval_fn(params.inputs.replacement, { 'match' })
-    if not replacement_eval_fn then
+    if not interpreter_eval_fn then
       params.on_finish('error', interpreterError)
       return
     end
   end
-  local replacement_transform_fn = casePreservation.isEnabled(params.inputs)
-      and casePreservation.transform
-    or nil
+  local replacement_eval_fn =
+    casePreservation.wrap_eval_fn(interpreter_eval_fn, casePreservation.isEnabled(params.inputs), 1)
+  local strip_replace_args = interpreter_eval_fn ~= nil
 
   local bufrange, bufrange_err = utils.getBufrange(params.inputs.paths)
   if bufrange_err then
@@ -203,7 +193,7 @@ M.replace = function(params)
         options = params.options,
         bufrange = bufrange,
         replacement_eval_fn = replacement_eval_fn,
-        replacement_transform_fn = replacement_transform_fn,
+        strip_replace_args = strip_replace_args,
         report_progress = function(count)
           report_progress({ type = 'update_count', count = count })
         end,
@@ -247,7 +237,7 @@ M.replace = function(params)
         inputs = params.inputs,
         options = params.options,
         replacement_eval_fn = replacement_eval_fn,
-        replacement_transform_fn = replacement_transform_fn,
+        strip_replace_args = strip_replace_args,
         report_progress = function(count)
           report_progress({ type = 'update_count', count = count })
         end,

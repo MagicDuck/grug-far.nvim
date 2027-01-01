@@ -105,6 +105,49 @@ function M.transform(match, replacement)
   return replacement
 end
 
+--- wraps an eval function so its output can be case-preserved
+--- when no eval function is present, the argument after the eval arguments is used as replacement
+---@param eval_fn? fun(...): (string?, string?)
+---@param preserve_case boolean
+---@param num_eval_args integer number of arguments passed to eval_fn
+---@return fun(...): (string?, string?)?
+function M.wrap_eval_fn(eval_fn, preserve_case, num_eval_args)
+  if not eval_fn and not preserve_case then
+    return nil
+  end
+
+  local function apply_case(match, replacement, err)
+    if err then
+      return nil, err
+    end
+    if not preserve_case then
+      return replacement
+    end
+    if replacement == nil then
+      return nil
+    end
+    return M.transform(match, replacement)
+  end
+
+  if num_eval_args == 1 then
+    return function(match, raw_replacement)
+      if eval_fn then
+        local replacement, err = eval_fn(match)
+        return apply_case(match, replacement, err)
+      end
+      return apply_case(match, raw_replacement)
+    end
+  end
+
+  return function(match, vars, raw_replacement)
+    if eval_fn then
+      local replacement, err = eval_fn(match, vars)
+      return apply_case(match, replacement, err)
+    end
+    return apply_case(match, raw_replacement)
+  end
+end
+
 ---@param inputs grug.far.Inputs
 ---@return boolean
 function M.isEnabled(inputs)

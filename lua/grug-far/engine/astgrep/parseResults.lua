@@ -295,9 +295,8 @@ end
 ---@param matches grug.far.AstgrepMatch[]
 ---@param data string
 ---@param eval_fn? fun(...): (string?, string?)
----@param transform_fn? fun(match: string, replacement: string): string
 ---@return string? err
-function M.json_decode_matches(matches, data, eval_fn, transform_fn)
+function M.json_decode_matches(matches, data, eval_fn)
   local firstEvalErr = nil
   local json_lines = vim.split(data, '\n')
   for _, json_line in ipairs(json_lines) do
@@ -323,16 +322,11 @@ function M.json_decode_matches(matches, data, eval_fn, transform_fn)
           end
         end
         local err
-        replacementText, err = eval_fn(match.text, vars)
+        replacementText, err = eval_fn(match.text, vars, replacementText)
         if err then
           firstEvalErr = firstEvalErr or err
           replacementText = ''
         end
-      end
-      if transform_fn and replacementText then
-        replacementText = transform_fn(match.text, replacementText)
-      end
-      if eval_fn or transform_fn then
         match.replacement = replacementText
       end
       table.insert(matches, match)

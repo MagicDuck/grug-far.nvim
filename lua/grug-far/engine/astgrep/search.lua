@@ -69,19 +69,10 @@ end
 ---@param _bufrange? grug.far.VisualSelectionInfo
 ---@param options grug.far.Options
 ---@param eval_fn? fun(...): string
----@param transform_fn? fun(match: string, replacement: string): string
 ---@param on_fetch_chunk fun(data: grug.far.ParsedResultsData)
 ---@param on_finish fun(status: grug.far.Status, errorMessage: string?, customActionMessage: string?)
 ---@return fun()? abort, string[]? effectiveArgs
-local function run_astgrep_search(
-  args,
-  _bufrange,
-  options,
-  eval_fn,
-  transform_fn,
-  on_fetch_chunk,
-  on_finish
-)
+local function run_astgrep_search(args, _bufrange, options, eval_fn, on_fetch_chunk, on_finish)
   local isTextOutput = isSearchWithTextOutput(args)
   local bufrange = _bufrange and vim.deepcopy(_bufrange) or nil
 
@@ -116,7 +107,7 @@ local function run_astgrep_search(
         return
       end
 
-      local err = parseResults.json_decode_matches(matches, data, eval_fn, transform_fn)
+      local err = parseResults.json_decode_matches(matches, data, eval_fn)
       if err == '__json_decode_error__' then
         partial_json_output = data
         return
@@ -225,24 +216,22 @@ function M.search(params, isRulesBasedSearch)
     return
   end
 
-  local eval_fn
+  local preserveCase = not isRuleMode and casePreservation.isEnabled(inputs)
+  local interpreter_eval_fn
   if not isRuleMode and params.replacementInterpreter then
     local interpreterError
-    eval_fn, interpreterError =
+    interpreter_eval_fn, interpreterError =
       params.replacementInterpreter.get_eval_fn(inputs.replacement, { 'match', 'vars' })
-    if not eval_fn then
+    if not interpreter_eval_fn then
       on_finish('error', interpreterError)
       return
     end
     args = argUtils.stripReplaceArgs(args)
   end
-  local transform_fn = not isRuleMode
-      and casePreservation.isEnabled(inputs)
-      and casePreservation.transform
-    or nil
+  local eval_fn = casePreservation.wrap_eval_fn(interpreter_eval_fn, preserveCase, 2)
 
   local hadOutput = false
-  return run_astgrep_search(args, bufrange, params.options, eval_fn, transform_fn, function(data)
+  return run_astgrep_search(args, bufrange, params.options, eval_fn, function(data)
     if not hadOutput and #data.lines > 0 then
       hadOutput = true
     end
