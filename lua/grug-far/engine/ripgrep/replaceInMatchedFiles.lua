@@ -13,6 +13,21 @@ local async_job = require('grug-far.async_job')
 ---@field file string
 ---@field on_finish fun(status: grug.far.Status, errorMessage: string?)
 
+--- puts replaced text, as printed by ripgrep, back in the format of the original file
+---@param original string original file contents
+---@param replaced string
+---@param replacement string
+---@return string? contents nil if it cannot be converted
+local function restoreFileFormat(original, replaced, replacement)
+  local text, encode = utils.decode_file_contents(original)
+  -- note: rg always prints a newline after the last line, even if the file does not have one
+  if text and not vim.endswith(text, '\n') and not vim.endswith(replacement, '\n') then
+    replaced = replaced:gsub(vim.endswith(text, '\r') and '\n$' or '\r?\n$', '')
+  end
+
+  return text and encode(replaced)
+end
+
 --- performs replacement in given file
 ---@param params grug.far.replaceInFileParams
 ---@return fun()? abort
@@ -35,12 +50,23 @@ local function replaceInFile(params)
       file = file,
       on_finish = function(status, errorMessage, content)
         if status == 'success' and content then
-          return utils.overwriteFileAsync(file, content, function(err)
-            if err then
-              return on_finish('error', 'Could not write: ' .. file .. '\n' .. err)
+          return utils.readFileAsync(file, function(err1, original)
+            if err1 then
+              return on_finish('error', 'Could not read: ' .. file .. '\n' .. err1)
             end
 
-            on_finish('success')
+            local new_contents = restoreFileFormat(original or '', content, inputs.replacement)
+            if not new_contents then
+              return on_finish('error', 'Could not convert encoding: ' .. file)
+            end
+
+            utils.overwriteFileAsync(file, new_contents, function(err2)
+              if err2 then
+                return on_finish('error', 'Could not write: ' .. file .. '\n' .. err2)
+              end
+
+              on_finish('success')
+            end)
           end)
         end
 
@@ -131,7 +157,18 @@ local function replaceInFileWithEval(params)
             return on_finish('error', 'Could not read: ' .. file .. '\n' .. err1)
           end
 
-          local new_contents = parseResults.getReplacedContents(contents, json_data)
+          local text, encode = utils.decode_file_contents(contents or '')
+          local first_match = json_data[1].data
+          local rest = text and text:sub(first_match.absolute_offset + 1)
+          if rest and not vim.startswith(rest, first_match.lines.text) then
+            text = contents -- not decoded by rg, due to flags like --encoding=none
+          end
+
+          local new_contents = text and encode(parseResults.getReplacedContents(text, json_data))
+          if not new_contents then
+            return on_finish('error', 'Could not convert encoding: ' .. file)
+          end
+
           return utils.overwriteFileAsync(file, new_contents, function(err2)
             if err2 then
               return on_finish('error', 'Could not write: ' .. file .. '\n' .. err2)
