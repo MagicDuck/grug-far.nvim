@@ -900,6 +900,62 @@ function M.convertAnyScratchBufToRealBuf()
   end
 end
 
+local byte_order_marks = {
+  { bytes = '\239\187\191' },
+  { bytes = '\255\254', encoding = 'utf-16le', high_byte = 2 },
+  { bytes = '\254\255', encoding = 'utf-16be', high_byte = 1 },
+}
+
+--- checks that utf-16 text only has complete characters, so that it can be converted and put back
+---@param text string
+---@param high_byte integer position of the high byte in each pair of bytes
+---@return boolean
+local function is_valid_utf16(text, high_byte)
+  local in_surrogate_pair = false
+  for i = high_byte, #text, 2 do
+    local byte = text:byte(i)
+    if (byte >= 0xDC and byte <= 0xDF) ~= in_surrogate_pair then
+      return false
+    end
+    in_surrogate_pair = byte >= 0xD8 and byte <= 0xDB
+  end
+  return #text % 2 == 0 and not in_surrogate_pair
+end
+
+--- gets text of a file the way ripgrep sees it: in utf-8 and without byte order mark
+---@param contents string
+---@return string? text nil if it cannot be converted
+---@return fun(new_text: string): string? encode puts new text back in the format of the file
+function M.decode_file_contents(contents)
+  for _, mark in ipairs(byte_order_marks) do
+    if vim.startswith(contents, mark.bytes) then
+      local bytes = contents:sub(#mark.bytes + 1)
+      ---@type string?
+      local text = bytes
+      if mark.encoding then
+        text = is_valid_utf16(bytes, mark.high_byte) and vim.iconv(bytes, mark.encoding, 'utf-8')
+          or nil
+      end
+
+      return text,
+        function(new_text)
+          -- note: ripgrep leaves the mark in with flags like --encoding=none
+          if vim.startswith(new_text, mark.bytes) then
+            return new_text
+          end
+          if mark.encoding then
+            new_text = vim.iconv(new_text, 'utf-8', mark.encoding)
+          end
+          return new_text and mark.bytes .. new_text
+        end
+    end
+  end
+
+  return contents, function(new_text)
+    return new_text
+  end
+end
+
 --- detects line ending
 ---@param contents string
 function M.detect_eol(contents)

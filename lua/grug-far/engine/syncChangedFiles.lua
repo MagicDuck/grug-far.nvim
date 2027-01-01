@@ -12,8 +12,12 @@ local function writeChangedFile(params)
       return on_done('Could not read: ' .. file .. '\n' .. err1)
     end
 
-    local eol = utils.detect_eol(contents or '')
-    local lines = vim.split(contents or '', eol)
+    local text, encode = utils.decode_file_contents(contents or '')
+    if not text then
+      return on_done('Could not convert encoding: ' .. file)
+    end
+    local eol = utils.detect_eol(text)
+    local lines = vim.split(text, eol)
 
     local changedLines = changedFile.changedLines
     for i = 1, #changedLines do
@@ -31,7 +35,10 @@ local function writeChangedFile(params)
       lines[lnum] = changedLine.newLine
     end
 
-    local newContents = table.concat(lines, eol)
+    local newContents = encode(table.concat(lines, eol))
+    if not newContents then
+      return on_done('Could not convert encoding: ' .. file)
+    end
     utils.overwriteFileAsync(file, newContents, function(err2)
       if err2 then
         return on_done('Could not write: ' .. file .. '\n' .. err2)
